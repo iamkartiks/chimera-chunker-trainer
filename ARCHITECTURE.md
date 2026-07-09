@@ -63,7 +63,7 @@ To maintain a sliding window of size $L$, traditional chunkers compute a subtrac
 #### Boundary Determination
 A chunk boundary is declared at offset $i$ when the hash value matches a bitmask representing the target average chunk size:
 
-$$H_i \pmod{AvgSize} \equiv 0 \implies (H_i \ \& \ Mask) == 0$$
+$$H_i \pmod{\text{AvgSize}} \equiv 0 \implies (H_i \text{ AND } \text{Mask}) = 0$$
 
 To prevent chunks from becoming too small or too large, the algorithm enforces hard limits:
 * $\text{MinSize}$: The hash is ignored until $i \ge \text{MinSize}$.
