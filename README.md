@@ -30,7 +30,7 @@ To solve this, `dcc-chunker` splits the system into two pathways:
 
 ```mermaid
 graph TD
-    subgraph Hot Path (Production Runtime - Zero GPU)
+    subgraph hot_path ["Hot Path (Production Runtime - Zero GPU)"]
         A[Original DCC File] --> B{DCC Registry}
         B -->|Blender| C[Zero Heap Pointers & Decompress]
         B -->|Maya ASCII| D[Strip UUIDs, Quantize Floats, Normalize fileInfo]
@@ -40,7 +40,7 @@ graph TD
         G --> H[Deduplicable Chunks]
     end
     
-    subgraph Cold Path (ML Compilation - GPU Needed)
+    subgraph cold_path ["Cold Path (ML Compilation - GPU Needed)"]
         I[Asset Version History] --> J[Scan pairs.json]
         J --> K[Mine CDC Hash Anomalies]
         K --> L[Derive Ground Truth regex rules]
