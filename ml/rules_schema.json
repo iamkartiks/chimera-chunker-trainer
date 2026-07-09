@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "required": ["target_node", "recommended_regex", "rationale"],
+  "properties": {
+    "target_node": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "attribute_type": {
+      "type": "string"
+    },
+    "recommended_regex": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 256
+    },
+    "rationale": {
+      "type": "string",
+      "maxLength": 500
+    }
+  }
+}

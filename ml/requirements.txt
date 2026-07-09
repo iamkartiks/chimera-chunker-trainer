@@ -1,0 +1,22 @@
+# Core ML & Fine-Tuning
+unsloth
+trl
+transformers
+peft
+accelerate
+datasets
+bitsandbytes
+
+# Data Processing
+blake3
+pyarrow
+pandas
+tqdm
+
+# Inference & Constrained Decoding
+vllm
+outlines
+lm-format-enforcer
+fastapi
+uvicorn
+pydantic
