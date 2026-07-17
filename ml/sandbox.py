@@ -28,10 +28,11 @@ import sys
 import tempfile
 import difflib
 
-# Add the script's directory to sys.path so it runs seamlessly from the repo root
+# Add the repository root directory to sys.path so we can run from anywhere
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+REPO_ROOT = HERE.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from dcc_chunker.chunking import chunk_file, ChunkingConfig, Chunk
 from dcc_chunker.maya.canonicalize import canonicalize, extract_semantic_anchors
