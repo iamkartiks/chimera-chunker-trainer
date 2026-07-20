@@ -6,7 +6,7 @@ byte-identical between versions but the FastCDC chunk hash changed.
 Those regions are the training signal: a semantic boundary is missing.
 
 Inputs (pick one):
-  --pairs-json  Path to pairs.json produced by build_pairs_json.py
+  --pairs-json  Path to pairs.json (see ml/pairs.example.json for format)
                 { "assetName_task": ["/path/v001.ma", "/path/v014.ma"], ... }
 
   --pairs-root  Path to the directory-tree layout expected by the guide
@@ -138,7 +138,7 @@ def mine_pair(v1: Path, v2: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def _pairs_from_json(json_path: str) -> list[tuple[Path, Path]]:
-    """Load pairs from build_pairs_json.py output."""
+    """Load pairs from user-provided pairs.json (see ml/pairs.example.json)."""
     with open(json_path, encoding="utf-8") as f:
         data: dict[str, list[str]] = json.load(f)
     pairs: list[tuple[Path, Path]] = []
@@ -264,7 +264,7 @@ def main() -> None:
         "--pairs-json",
         dest="pairs_json",
         default=None,
-        help="Path to pairs.json from build_pairs_json.py. Takes priority over --pairs-root.",
+        help="Path to pairs.json (see ml/pairs.example.json). Takes priority over --pairs-root.",
     )
     source.add_argument(
         "--pairs-root",

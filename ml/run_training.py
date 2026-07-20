@@ -191,7 +191,7 @@ def main() -> None:
         "--pairs-json",
         required=True,
         dest="pairs_json",
-        help="Path to pairs JSON produced by build_pairs_json.py.",
+        help="Path to pairs.json (see ml/pairs.example.json for the required format).",
     )
     ap.add_argument(
         "--data-dir",

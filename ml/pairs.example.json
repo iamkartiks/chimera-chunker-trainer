@@ -1,0 +1,10 @@
+{
+  "flowermarketext_modeling": [
+    "/projects/Studio/assets/environment/flowermarketext/work/modeling/ASSET_modeling_v001.ma",
+    "/projects/Studio/assets/environment/flowermarketext/work/modeling/ASSET_modeling_v012.ma"
+  ],
+  "bwfro_02_0244_0000_shotlayout": [
+    "/abs/path/to/BWFRO_bwfro_02_0244_0000_shotlayout_v040.ma",
+    "/abs/path/to/BWFRO_bwfro_02_0244_0000_shotlayout_v041.ma"
+  ]
+}

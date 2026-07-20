@@ -41,7 +41,7 @@ graph TD
     end
     
     subgraph cold_path ["Cold Path (ML Compilation - GPU Needed)"]
-        I[Asset Version History] --> J[Scan pairs.json]
+        I[Asset Version History] --> J[User-provided pairs.json]
         J --> K[Mine CDC Hash Anomalies]
         K --> L[Derive Ground Truth regex rules]
         L --> M[QLoRA SFT Fine-Tuning Qwen-3B]
@@ -183,10 +183,19 @@ Each subdirectory represents a distinct asset family. The pipeline automatically
 
 Run the steps in order from the repository root:
 
-#### Step 1: Scan Directory & Generate Pairs Map
-Generates a JSON mapping of version-pair extremes:
+#### Step 1: Provide a `pairs.json`
+How you discover version pairs is up to you (Ayon, ShotGrid, folder walk, etc.).
+Write a JSON object mapping pair ids to absolute `.ma` paths:
+
+```json
+{
+  "asset_or_shot_id": ["/abs/path/to/file_v001.ma", "/abs/path/to/file_v012.ma"]
+}
+```
+
+See [`ml/pairs.example.json`](ml/pairs.example.json) for a full example. Copy it to `data/pairs.json` and replace paths.
 ```bash
-python ml/build_pairs_json.py --pairs-root data/pairs --out data/pairs.json
+cp ml/pairs.example.json data/pairs.json
 ```
 
 #### Step 2: Mine CDC Hash Anomalies
@@ -202,7 +211,7 @@ python ml/derive_ground_truth.py --anomalies data/anomalies.parquet --out data/g
 ```
 
 #### Step 4: Fine-Tune the Rule-Generator Model
-Fine-tunes the local base model (`Qwen2.5-3B-Instruct`) via Unsloth (QLoRA) using your custom ground-truth records:
+Fine-tunes the local base model (`Qwen2.5-*-Instruct`) via Unsloth (QLoRA) using your custom ground-truth records:
 ```bash
 # Split ground_truth.jsonl into train.jsonl and val.jsonl inside data/ first
 python ml/train.py --train data/train.jsonl --val data/val.jsonl --out-dir models/my_fine_tuned_model
@@ -213,15 +222,16 @@ Hosts the fine-tuned adapter weight model via Uvicorn & FastAPI:
 ```bash
 python ml/serve.py --model-dir models/my_fine_tuned_model --port 8000
 ```
-*Note: If a GPU or outlines is missing, `serve.py` automatically initializes in MOCK mode to allow pipeline testing.*
+*Note: Prefer the Unsloth LoRA backend. Mock mode is off unless you pass `--allow-mock`.*
 
 #### Step 6: Validate in the Sandbox Gauntlet
 Queries the server to get candidate regex patterns for mined anomalies, then runs them through the 4-stage validation checks (syntax compile, chunk block-size safety, historical regression limits, and stability evaluations):
 ```bash
-python ml/sandbox.py --pairs-root data/pairs --proposals ruleset/proposals/ --out ruleset/sandbox_reports
+python ml/sandbox.py --anomalies data/anomalies.parquet --refresh \
+  --proposals ruleset/proposals/ --out ruleset/sandbox_reports
 ```
 
-Approved rules that pass all sandbox stages can be committed to the production `ruleset.json` file.
+Approved rules that pass all sandbox stages can be merged into the production `ruleset.json` via `ml/merge_ruleset.py`.
 
 ---
 

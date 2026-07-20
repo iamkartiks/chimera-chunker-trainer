@@ -1,117 +1,139 @@
-# 🤖 Chunker LLM Rules Compilation Pipeline
+# Chunker LLM Rules Compilation Pipeline
 
-This directory contains the machine learning components designed to train a local Large Language Model (e.g., `Qwen2.5-3B-Instruct` via QLoRA) on version histories of Maya ASCII files. The trained model acts as a **rule compiler** that automatically discovers optimal CDC boundaries and outputs them as deterministic regex patterns.
+This directory contains the machine learning components that fine-tune a local
+LLM (e.g. Qwen2.5 via QLoRA) on Maya ASCII version histories. The model acts as
+a **rule compiler**: it proposes regex boundary rules that ship as a
+deterministic `ruleset.json` — never as a runtime LLM dependency.
 
 ---
 
-## 📋 Order of Operations
-
-To extract, compile, and validate new boundary rules, the training pipeline processes data through the following sequence:
+## Order of operations
 
 ```
 ┌─────────────────┐      ┌─────────────────┐      ┌─────────────────┐
-│  data/pairs/    │ ───> │ build_pairs_json│ ───> │ mine_anomalies  │
-│  (Asset Files)  │      └─────────────────┘      └─────────────────┘
+│  pairs.json     │ ───> │ mine_anomalies  │ ───> │derive_ground_tr │
+│  (you provide)  │      └─────────────────┘      └─────────────────┘
 └─────────────────┘                                        │
                                                            ▼
 ┌─────────────────┐      ┌─────────────────┐      ┌─────────────────┐
-│     train.py    │ <─── │  data split     │ <─── │derive_ground_tr │
-│ (QLoRA Tuning)  │      │  (train/val)    │      │  (Labels Gen)   │
+│     train.py    │ <─── │    sanitize     │ <─── │ ground_truth    │
+│ (QLoRA Tuning)  │      │  train/val      │      │    .jsonl       │
 └─────────────────┘      └─────────────────┘      └─────────────────┘
          │
          ▼
 ┌─────────────────┐      ┌─────────────────┐      ┌─────────────────┐
 │     serve.py    │ ───> │    sandbox.py   │ ───> │  ruleset.json   │
-│  (Outlines API) │      │ (4-Stage Gate)  │      │ (Hot Path Rule) │
+│  (LoRA infer)   │      │ (4-Stage Gate)  │      │ (Hot Path Rule) │
+└─────────────────┘      └─────────────────┘      └─────────────────┘
 ```
 
-| Step | Script / Component | Input | Output | Purpose |
+| Step | Script | Input | Output | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **1** | [build_pairs_json.py](build_pairs_json.py) | `data/pairs/` directory | `data/pairs.json` | Groups asset files by folder, extracts version numbers, and maps adjacent versions. |
-| **2** | [mine_anomalies.py](mine_anomalies.py) | `data/pairs.json` | `data/anomalies.parquet` | Matches identical text spans between version pairs that split into different chunk hashes. |
-| **3** | [derive_ground_truth.py](derive_ground_truth.py) | `data/anomalies.parquet` | `data/ground_truth.jsonl` | Brute-forces candidate regex patterns to identify boundaries that maximize chunk match rates. |
-| **-** | **Data Preparation** | `data/ground_truth.jsonl` | `data/train.jsonl` & `data/val.jsonl` | Split derived samples (e.g. 90/10 split) into training and validation sets. |
-| **4** | [train.py](train.py) | `data/train.jsonl` & `data/val.jsonl` | LoRA Adapter checkpoints in `models/` | Executes QLoRA SFT fine-tuning using Unsloth. |
-| **5** | [serve.py](serve.py) | Fine-tuned Adapter weights | FastAPI Server at `http://127.0.0.1:8000` | Exposes model inference with schema-constrained JSON outputs. |
-| **6** | [sandbox.py](sandbox.py) | Server endpoints | `ruleset/sandbox_reports/` | Validates regex proposals against syntax, size, regression, and stability tests. |
+| **0** | *(you)* | studio filesystem / Ayon / etc. | `data/pairs.json` | Build version pairs in the format below |
+| **1** | [mine_anomalies.py](mine_anomalies.py) | `data/pairs.json` | `data/anomalies.parquet` | Find identical text spans with unstable chunk hashes |
+| **2** | [derive_ground_truth.py](derive_ground_truth.py) | `data/anomalies.parquet` | `data/ground_truth.jsonl` | Score regex candidates; emit chat labels |
+| **3** | [sanitize.py](sanitize.py) | `data/ground_truth.jsonl` | `data/train.jsonl`, `data/val.jsonl` | Strip payloads; stratified train/val split |
+| **4** | [train.py](train.py) | train/val JSONL | LoRA under `models/` | QLoRA SFT via Unsloth |
+| **5** | [serve.py](serve.py) | LoRA adapter | FastAPI `:8000` | Propose rules from anomalies |
+| **6** | [sandbox.py](sandbox.py) | proposals + anomalies | `ruleset/sandbox_reports/` | 4-stage validation gauntlet |
+| **7** | [merge_ruleset.py](merge_ruleset.py) | `passed/` reports | `ruleset/ruleset.json` | Hand-approved merge into production artifact |
 
 ---
 
-## 🚀 Execution & Training Guide
+## Step 0 — `pairs.json` format (required input)
 
-### 1. Manual Step-by-Step Training
+How you discover version pairs is up to you (Ayon, ShotGrid, folder walk, hand list).
+The pipeline only requires a JSON object in this shape:
 
-#### Step 1: Scan for Version Pairs
-Walks the asset subdirectories and builds a pairs map:
-```bash
-python build_pairs_json.py --pairs-root data/pairs --out data/pairs.json
+```json
+{
+  "<pair_id>": ["<absolute_path_v1.ma>", "<absolute_path_v2.ma>"],
+  "...": ["...", "..."]
+}
 ```
 
-#### Step 2: Mine CDC Hash Anomalies
-Locates stable byte regions with unstable hashes:
+| Field | Rules |
+| :--- | :--- |
+| Top-level keys | Any stable string id (asset/task name). Used for logging only. |
+| Values | Exactly **two** absolute paths to `.ma` files. |
+| Order | Earlier version first, later second (e.g. `v001` → latest, or adjacent `v040` → `v041`). |
+| Paths | Must exist on the machine that runs `mine_anomalies.py`. |
+
+See [pairs.example.json](pairs.example.json). Copy and edit:
+
+```bash
+cp pairs.example.json data/pairs.json
+# edit paths to real .ma files on your studio filesystem
+```
+
+---
+
+## Manual training guide
+
+### 1. Provide pairs
+```bash
+# after writing data/pairs.json yourself
+python -c "import json; print(len(json.load(open('data/pairs.json'))), 'pairs')"
+```
+
+### 2. Mine CDC hash anomalies
 ```bash
 python mine_anomalies.py --pairs-json data/pairs.json --out data/anomalies.parquet
 ```
 
-#### Step 3: Derive Ground-Truth Labels
-Scores regex candidates and writes instructions:
+### 3. Derive ground-truth labels
 ```bash
 python derive_ground_truth.py --anomalies data/anomalies.parquet --out data/ground_truth.jsonl
 ```
 
-#### Step 4: Run SFT Fine-Tuning
-Execute the local QLoRA fine-tuning (GPU required):
+### 4. Sanitize + split
 ```bash
-python train.py --train data/train.jsonl --val data/val.jsonl --out-dir models/my_fine_tuned_model
+python sanitize.py --input data/ground_truth.jsonl --train-out data/train.jsonl --val-out data/val.jsonl
 ```
 
-#### Step 5: Start Inference Server
-Hosts the model using vLLM and outlines for structured generation:
+### 5. Fine-tune
 ```bash
-python serve.py --model-dir models/my_fine_tuned_model --port 8000
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+python train.py --train data/train.jsonl --val data/val.jsonl \
+  --out-dir models/maya_chunker_lora/final --model-size 1.5b --skip-eval
 ```
 
-#### Step 6: Execute Sandbox Validation
-Run the proposal gauntlet to confirm safety and performance:
+### 6. Serve + sandbox
 ```bash
-python sandbox.py --pairs-root data/pairs --proposals ruleset/proposals/ --out ruleset/sandbox_reports
+python serve.py --model-dir models/maya_chunker_lora/final --port 8000
+# other terminal:
+python sandbox.py --anomalies data/anomalies.parquet --refresh \
+  --proposals ruleset/proposals/ --out ruleset/sandbox_reports/
+```
+
+### 7. Merge passed rules + measure dedup
+```bash
+python merge_ruleset.py --passed ruleset/sandbox_reports/passed/ --dry-run
+python merge_ruleset.py --passed ruleset/sandbox_reports/passed/ --approved-by your.name
+python compare_dedup.py /path/v001.ma /path/v012.ma --ruleset ruleset/ruleset.json
 ```
 
 ---
 
-### 2. Automated Pipeline Orchestration
+## Automated orchestration
 
-The [run_training.py](run_training.py) script serves as the master coordinator. It automates the entire flow: runs the anomaly miner, derives training tokens, splits files, kicks off training, starts a server daemon, runs the sandbox, and updates the local ruleset.
+[run_training.py](run_training.py) runs mine → derive → sanitize → train (optional serve/sandbox):
 
 ```bash
-# Execute the full end-to-end training pipeline
 python run_training.py --pairs-json data/pairs.json
-
-# Test existing checkpoints and run the validation sandbox without retraining
 python run_training.py --pairs-json data/pairs.json --test --skip-train
 ```
 
 ---
 
-## 📈 How to Improve the Model and Algorithms
+## Improving the model and algorithms
 
-To optimize deduplication and improve boundary prediction accuracy, focus on the following strategies:
+### Enrich training data
+- Diversify asset types (rigs, animation, layout, modelling).
+- Mix small edits and large structural changes.
 
-### 1. Enriching Instructions & Training Data
-* **Diversify Asset Types:** Train on a variety of assets (character rigs, heavy animation tracks, set dressings, layout blocks). The more variety the model sees, the better it generalizes.
-* **Balanced Versions:** Provide assets with both minor modifications (small edits) and major structural changes. This helps the model identify boundaries that remain stable across massive edits.
+### Tune training (`train.py`)
+- LoRA rank / alpha, epochs, learning rate, max seq length for your GPU.
 
-### 2. Tuning Model Hyperparameters
-Edit [train.py](train.py) to tweak training parameters:
-* **LoRA Rank (`r`) and Alpha (`lora_alpha`):** For structural syntax matching, a rank of `r=16` and alpha of `32` is recommended. If learning custom plugin layouts, increase to `r=32` and `lora_alpha=64`.
-* **Target Modules:** By default, training targets projection layers (`q_proj`, `v_proj`, etc.). If the model struggles to output correct JSON schemas, add projection layers like `lm_head` or embedding tokens to the fine-tune targets.
-* **Epochs & Batching:** Since standard datasets are highly repetitive, train for `3` epochs using a low learning rate (`2e-4`) to prevent over-fitting on specific node names.
-
-### 3. Modifying Outlines JSON Constraints
-The rule schemas are enforced using Outlines in [rules_schema.json](rules_schema.json). 
-* **Target Node Constraints:** Add character limits or string patterns to prevent the LLM from outputting hallucinated node types.
-* **Regex Lookaheads:** If boundaries require lookaheads or multiple conditional matches, modify the schema definition for `recommended_regex` to allow structured regex lists.
-
-### 4. Improving Anomaly Scoring
-Modify the scoring thresholds inside [derive_ground_truth.py](derive_ground_truth.py):
-* **Matching Thresholds:** By default, candidates are selected by comparing the intersection-over-union match rates of v1/v2 chunks. If you want to optimize for network speed, adjust the score formula to reward smaller, more stable boundary cuts.
+### Measure impact
+- Use [compare_dedup.py](compare_dedup.py): raw vs anchors vs anchors+ruleset (byte dedup %, not just chunk count).
