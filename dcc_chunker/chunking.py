@@ -171,22 +171,28 @@ def _find_cut(
     Pick a cut point in buf. Returns cut length (1..len(buf)).
 
     This is a simplified FastCDC variant:
-    - no cut before min_size
+    - forced semantic/regex cuts override min_size (they are intentional boundaries)
+    - no gear-hash cut before min_size
     - between min and mid: use stricter mask_small
     - between mid and max: use mask_large
     - if no cut found: cut at len(buf)
     """
     n = len(buf)
+    if n == 0:
+        return 0
+
+    forced = forced_cuts or set()
+    # Forced cuts must win even early in the file / on small remaining buffers.
+    # Exclude 0 (empty leading chunk). Allow any offset in (0, n].
+    candidate_forced = [c for c in forced if 0 < c <= n]
+    if candidate_forced:
+        forced_cut = min(candidate_forced)
+        return forced_cut
+
     if n <= min_size:
         return n
 
     mid = min(n, (min_size + max_size) // 2)
-    forced = forced_cuts or set()
-    candidate_forced = [c for c in forced if min_size <= c <= n]
-    if candidate_forced:
-        forced_cut = min(candidate_forced)
-        if forced_cut > 0:
-            return forced_cut
     h = 0
 
     # Phase 1: min..mid with mask_small

@@ -168,9 +168,22 @@ def validate(rule: dict, anomaly: dict, baseline_patterns: list[str],
         return Report(rule_id, False, stages)
 
     try:
+        canon = canonicalize(v1_path.read_bytes())
+        text = canon.decode("utf-8", errors="replace")
+        regex_cuts = _regex_forced_cuts(text, [pattern])
+        if not regex_cuts:
+            stages["boundary"] = (False, "regex matched 0 lines in canonical .ma")
+            return Report(rule_id, False, stages)
+
         chunks = chunk_ma_with_regex(v1_path, all_patterns)
-        ok = len(chunks) > 1 and all(c.size < MAX_CHUNK_BYTES for c in chunks)
-        stages["boundary"] = (ok, f"{len(chunks)} chunks")
+        ok = (
+            len(chunks) > 1
+            and all(c.size < MAX_CHUNK_BYTES for c in chunks)
+        )
+        stages["boundary"] = (
+            ok,
+            f"{len(chunks)} chunks, regex_hits={len(regex_cuts)}",
+        )
         if not ok:
             return Report(rule_id, False, stages)
     except Exception as e:
@@ -208,7 +221,7 @@ def validate(rule: dict, anomaly: dict, baseline_patterns: list[str],
         return Report(rule_id, False, stages)
 
 
-def query_proposals_from_server(schema_window: str) -> list[dict]:
+def query_proposals_from_server(schema_window: str, timeout: int = 120) -> list[dict]:
     """Queries local FastAPI serve.py server for proposals."""
     if not has_urllib:
         return []
@@ -218,15 +231,64 @@ def query_proposals_from_server(schema_window: str) -> list[dict]:
         url,
         data=data,
         headers={"Content-Type": "application/json"},
-        method="POST"
+        method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        # Unsloth first-token latency can exceed a few seconds on 8 GB GPUs.
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             res = response.read()
             return json.loads(res.decode("utf-8"))
     except Exception as e:
         log.warning("Could not query model server: %s", e)
         return []
+
+
+def _is_stale_mock_proposal(path: Path) -> bool:
+    try:
+        rule = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    node = str(rule.get("target_node", ""))
+    rationale = str(rule.get("rationale", ""))
+    return node == "mockPluginNode" or "Mock rule generated" in rationale
+
+
+def _fetch_proposals_from_server(proposals_dir: Path, anomalies_path: Path) -> list[Path]:
+    log.info("Querying rules server using anomalies from %s ...", anomalies_path)
+    rows = pq.read_table(str(anomalies_path)).to_pylist()
+    # Prefer real Maya ASCII windows — skip configs/scripts without createNode.
+    maya_rows = [r for r in rows if "createNode" in (r.get("schema_window") or "")]
+    if not maya_rows:
+        log.error(
+            "No anomalies with createNode in schema_window. "
+            "Check mine_anomalies / pairs — top rows may be non-.ma diffs."
+        )
+        return []
+    log.info("Using %d/%d anomalies that contain createNode", len(maya_rows), len(rows))
+
+    written: list[Path] = []
+    for idx, r in enumerate(maya_rows[:5], 1):
+        window = r.get("schema_window") or ""
+        log.info("[%d/5] Querying rules server for anomaly in %s...", idx, r["v1_path"])
+        rules = query_proposals_from_server(window)
+        if not rules:
+            log.warning("[%d/5] Server returned no rules", idx)
+            continue
+        for rule_idx, rule in enumerate(rules):
+            node = rule.get("target_node", f"node_{idx}_{rule_idx}")
+            if node == "mockPluginNode":
+                log.warning("Skipping mockPluginNode proposal — serve.py is still in mock mode")
+                continue
+            rule["id"] = f"{node}-proposal"
+            rule["anomaly"] = {
+                "v1_path": r["v1_path"],
+                "v2_path": r["v2_path"],
+            }
+            proposal_file = proposals_dir / f"{node}_{idx}_{rule_idx}.json"
+            proposal_file.write_text(json.dumps(rule, indent=2), encoding="utf-8")
+            written.append(proposal_file)
+            log.info("  Wrote %s", proposal_file.name)
+    return written
 
 
 def main() -> None:
@@ -235,42 +297,65 @@ def main() -> None:
     ap.add_argument("--proposals", default="ruleset/proposals/", help="Directory with proposal JSON files.")
     ap.add_argument("--out", default="ruleset/sandbox_reports", help="Output directory for validation reports.")
     ap.add_argument("--anomalies", default="data/anomalies.parquet", help="Path to anomalies file (to query server).")
+    ap.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Delete existing proposals and re-query the live serve.py server.",
+    )
     args = ap.parse_args()
 
     proposals_dir = Path(args.proposals)
     proposals_dir.mkdir(parents=True, exist_ok=True)
-    
+
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     anomalies_path = Path(args.anomalies)
     pairs_root = Path(args.pairs_root)
 
-    # 1. Discover anomalies and generate proposals if they don't exist
+    # 1. Load or (re)generate proposals
     proposals = list(proposals_dir.glob("*.json"))
+    stale_mocks = [p for p in proposals if _is_stale_mock_proposal(p)]
+    if stale_mocks and not args.refresh:
+        log.warning(
+            "Found %d stale mock proposal(s). Re-querying server "
+            "(pass --refresh to force a clean wipe).",
+            len(stale_mocks),
+        )
+        args.refresh = True
+
+    if args.refresh:
+        for p in proposals_dir.glob("*.json"):
+            p.unlink()
+        for sub in ("passed", "failed"):
+            d = out_dir / sub
+            if d.is_dir():
+                for f in d.glob("*.json"):
+                    f.unlink()
+        proposals = []
+        log.info("Cleared old proposals and reports.")
+
     if not proposals and anomalies_path.exists():
-        log.info("No proposals found under %s. Querying server using anomalies...", proposals_dir)
         try:
-            rows = pq.read_table(str(anomalies_path)).to_pylist()
-            # Select top 5 anomalies to test
-            for idx, r in enumerate(rows[:5], 1):
-                log.info("[%d/5] Querying rules server for anomaly in %s...", idx, r["v1_path"])
-                rules = query_proposals_from_server(r["schema_window"])
-                for rule_idx, rule in enumerate(rules):
-                    node = rule.get("target_node", f"node_{idx}_{rule_idx}")
-                    rule["id"] = f"{node}-proposal"
-                    rule["anomaly"] = {
-                        "v1_path": r["v1_path"],
-                        "v2_path": r["v2_path"]
-                    }
-                    proposal_file = proposals_dir / f"{node}_{rule_idx}.json"
-                    proposal_file.write_text(json.dumps(rule, indent=2), encoding="utf-8")
+            _fetch_proposals_from_server(proposals_dir, anomalies_path)
             proposals = list(proposals_dir.glob("*.json"))
         except Exception as e:
             log.error("Failed to query serve API: %s", e)
 
+    # Drop any remaining mocks so we never re-validate them.
+    kept: list[Path] = []
+    for p in proposals:
+        if _is_stale_mock_proposal(p):
+            log.warning("Ignoring stale mock proposal: %s", p.name)
+            continue
+        kept.append(p)
+    proposals = kept
+
     if not proposals:
-        log.warning("No proposals to validate. Exiting.")
+        log.warning(
+            "No proposals to validate. Is serve.py running on :8000 with backend=unsloth? "
+            "Check: curl -s http://127.0.0.1:8000/health"
+        )
         return
 
     # 2. Setup baseline and holdout pairs
