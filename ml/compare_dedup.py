@@ -1,13 +1,15 @@
 """
 compare_dedup.py
 ================
-Utility script to compare two asset versions and calculate the deduplication ratio.
-Compares:
-  1. Raw FastCDC Chunking (no preprocessing)
-  2. DCC-Aware Chunking (canonicalization + semantic anchors)
+Compare deduplication for a Maya version pair across chunking modes:
+
+  1. Raw FastCDC (no preprocess)
+  2. DCC anchors only (canonicalize + semantic anchors)
+  3. DCC + ruleset.json regex cuts (production path)
 
 Usage:
-    python compare_dedup.py path/to/v001.ma path/to/v002.ma
+    python compare_dedup.py path/to/v001.ma path/to/v012.ma
+    python compare_dedup.py v001.ma v012.ma --ruleset ruleset/ruleset.json
 """
 from __future__ import annotations
 
@@ -15,17 +17,17 @@ import argparse
 import sys
 from pathlib import Path
 
-# Add the parent directory to sys.path so we can run from anywhere
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from dcc_chunker.chunking import chunk_file, chunk_dcc_file
+from dcc_chunker.chunking import chunk_dcc_file, chunk_file
+from dcc_chunker.ruleset import load_ruleset_patterns
 
 
 def get_dedup_stats(c1: list, c2: list) -> tuple[int, int, float]:
-    """Calculate reused chunks count, reused bytes, and deduplication percentage."""
+    """Reused chunk count, reused bytes, dedup percentage (of v2 bytes)."""
     h1 = {c.content_hash for c in c1}
     reused_count = 0
     reused_bytes = 0
@@ -33,65 +35,76 @@ def get_dedup_stats(c1: list, c2: list) -> tuple[int, int, float]:
         if c.content_hash in h1:
             reused_count += 1
             reused_bytes += c.size
-            
     total_bytes = sum(c.size for c in c2)
     ratio = reused_bytes / max(total_bytes, 1)
     return reused_count, reused_bytes, ratio * 100
 
 
+def _print_mode(label: str, c1: list, c2: list) -> float:
+    reused_cnt, reused_bytes, pct = get_dedup_stats(c1, c2)
+    print(f"{label}")
+    print(f"  V1 chunks: {len(c1)} | V2 chunks: {len(c2)}")
+    print(
+        f"  Reused chunks: {reused_cnt}/{len(c2)} "
+        f"({reused_cnt / max(len(c2), 1) * 100:.1f}%)"
+    )
+    print(f"  Reused bytes: {reused_bytes / 1024 / 1024:.2f} MB")
+    print(f"  >> Dedup: {pct:.2f}%")
+    return pct
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Compare deduplication performance of two DCC files."
+        description="Compare dedup: raw vs anchors vs anchors+ruleset."
     )
-    ap.add_argument("file1", help="Path to the first (reference) file version.")
-    ap.add_argument("file2", help="Path to the second (modified) file version.")
+    ap.add_argument("file1", help="Reference version (e.g. v001.ma).")
+    ap.add_argument("file2", help="Later version (e.g. v012.ma).")
+    ap.add_argument(
+        "--ruleset",
+        default="ruleset/ruleset.json",
+        help="Path to ruleset.json (default: ruleset/ruleset.json).",
+    )
     args = ap.parse_args()
 
     f1 = Path(args.file1)
     f2 = Path(args.file2)
-
     if not f1.exists() or not f2.exists():
-        print(f"Error: One or both files do not exist.\n  File 1: {f1}\n  File 2: {f2}")
+        print(f"Error: missing file(s)\n  {f1}\n  {f2}")
         sys.exit(1)
 
-    print(f"Analyzing Version Pair:")
-    print(f"  Ref Version (V1): {f1.name} ({f1.stat().st_size / 1024 / 1024:.2f} MB)")
-    print(f"  New Version (V2): {f2.name} ({f2.stat().st_size / 1024 / 1024:.2f} MB)")
+    patterns = load_ruleset_patterns(args.ruleset)
+    print("Analyzing version pair:")
+    print(f"  V1: {f1} ({f1.stat().st_size / 1024 / 1024:.2f} MB)")
+    print(f"  V2: {f2} ({f2.stat().st_size / 1024 / 1024:.2f} MB)")
+    print(f"  Ruleset: {args.ruleset} ({len(patterns)} regex pattern(s))")
     print("-" * 65)
 
-    # 1. Raw FastCDC (No canonicalization/anchors)
-    print("Running Raw FastCDC Chunking (No Preprocessing)...")
-    try:
-        raw_c1 = chunk_file(f1)
-        raw_c2 = chunk_file(f2)
-        raw_reused_cnt, raw_reused_bytes, raw_pct = get_dedup_stats(raw_c1, raw_c2)
-        print(f"  V1 Chunks: {len(raw_c1)} | V2 Chunks: {len(raw_c2)}")
-        print(f"  Reused Chunks: {raw_reused_cnt}/{len(raw_c2)} ({raw_reused_cnt/max(len(raw_c2), 1)*100:.1f}%)")
-        print(f"  Deduplicated Bytes: {raw_reused_bytes / 1024 / 1024:.2f} MB")
-        print(f"  >> Raw Dedup Percentage: {raw_pct:.2f}%")
-    except Exception as e:
-        print(f"  Raw chunking failed: {e}")
-        raw_pct = 0.0
-
+    print("1) Raw FastCDC...")
+    raw_pct = _print_mode("Raw", chunk_file(f1), chunk_file(f2))
     print("-" * 65)
 
-    # 2. DCC-Aware Chunking (Canonicalization + Anchors)
-    print("Running DCC-Aware Chunking (Canonicalization + Semantic Anchors)...")
-    try:
-        dcc_c1 = chunk_dcc_file(f1)
-        dcc_c2 = chunk_dcc_file(f2)
-        dcc_reused_cnt, dcc_reused_bytes, dcc_pct = get_dedup_stats(dcc_c1, dcc_c2)
-        print(f"  V1 Chunks: {len(dcc_c1)} | V2 Chunks: {len(dcc_c2)}")
-        print(f"  Reused Chunks: {dcc_reused_cnt}/{len(dcc_c2)} ({dcc_reused_cnt/max(len(dcc_c2), 1)*100:.1f}%)")
-        print(f"  Deduplicated Bytes: {dcc_reused_bytes / 1024 / 1024:.2f} MB")
-        print(f"  >> DCC-Aware Dedup Percentage: {dcc_pct:.2f}%")
-    except Exception as e:
-        print(f"  DCC-Aware chunking failed: {e}")
-        dcc_pct = 0.0
-
+    print("2) DCC anchors only (no ruleset)...")
+    anchors_pct = _print_mode(
+        "Anchors",
+        chunk_dcc_file(f1),
+        chunk_dcc_file(f2),
+    )
     print("-" * 65)
-    improvement = dcc_pct - raw_pct
-    print(f"Deduplication Gain: +{improvement:.2f}% increase in reuse efficiency.")
+
+    print("3) DCC anchors + ruleset...")
+    rules_pct = _print_mode(
+        "Anchors+Ruleset",
+        chunk_dcc_file(f1, ruleset=args.ruleset),
+        chunk_dcc_file(f2, ruleset=args.ruleset),
+    )
+    print("-" * 65)
+
+    print("Impact summary:")
+    print(f"  Anchors vs raw:          {anchors_pct - raw_pct:+.2f} pp")
+    print(f"  Ruleset vs anchors-only: {rules_pct - anchors_pct:+.2f} pp")
+    print(f"  Ruleset vs raw:          {rules_pct - raw_pct:+.2f} pp")
+    if not patterns:
+        print("  (ruleset empty — merge passed rules first, then re-run)")
 
 
 if __name__ == "__main__":
