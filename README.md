@@ -205,6 +205,67 @@ python -m dcc_chunker build --manifest manifest.json --chunks-dir ./chunks --out
 
 ---
 
+## 📊 Multi-File Delta Comparison & Deduplicated Entity Store
+
+`dcc-chunker` provides multi-file delta analysis to evaluate deduplication efficiency between asset iterations, as well as a structured `DeduplicatedStore` for managing stored versions and saving only missing/unused chunks.
+
+### Directory Layout
+
+```
+destination_folder/
+├── chunks/
+│   └── <entity_name>/           # Deduplicated raw chunk payloads
+├── manifests/
+│   └── <entity_name>/           # Version manifest JSONs
+└── integrated_files/
+    └── <entity_name>/           # Complete reassembled asset files
+```
+
+### Python API
+
+```python
+from pathlib import Path
+from dcc_chunker import compare_files, DeduplicatedStore
+
+# 1. Compare two asset versions to measure chunk reuse & deduplication ratio
+report = compare_files("character_v001.ma", "character_v002.ma", dcc_aware=True)
+print(f"Shared Chunks: {report.shared_chunks}")
+print(f"Deduplication Saving: {report.dedup_percentage:.2f}%")
+
+# 2. Manage an entity store that only writes missing/unused chunks
+store = DeduplicatedStore("./store_root")
+
+# Ingest v001 (writes initial chunks)
+res1 = store.ingest_file("character_v001.ma", entity="hero_rig", version_name="v001", dcc_aware=True)
+
+# Ingest v002 (writes ONLY new/unused chunks to chunks/hero_rig/)
+res2 = store.ingest_file("character_v002.ma", entity="hero_rig", version_name="v002", dcc_aware=True)
+print(f"Reused Chunks: {res2.reused_chunks} | New Chunks Written: {res2.new_chunks}")
+print(f"Deduplication Efficiency: {res2.dedup_percentage:.2f}%")
+
+# Rebuild any version from store
+store.rebuild_file(entity="hero_rig", version_name="v001", output_path="./cache/v001.ma")
+```
+
+### CLI Commands
+
+```bash
+# Compare two file versions
+python -m dcc_chunker compare scenes/character_v001.ma scenes/character_v002.ma --dcc
+
+# Ingest file version into deduplicated store (saves only unused chunks)
+python -m dcc_chunker store ingest scenes/character_v002.ma --store-dir ./my_store --entity hero_rig --version v002 --dcc
+
+# View deduplication stats across stored entity versions
+python -m dcc_chunker store stats --store-dir ./my_store --entity hero_rig
+
+# Reassemble entity version from store
+python -m dcc_chunker store build --store-dir ./my_store --entity hero_rig --version v002 --output ./rebuilt.ma
+```
+
+---
+
+
 
 ## 🤖 ML Rule Compiler: Training & Iteration
 

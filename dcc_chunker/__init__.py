@@ -18,6 +18,12 @@ from dcc_chunker.chunking import (
     iter_chunks_in_range,
 )
 from dcc_chunker.registry import canonicalize_file
+from dcc_chunker.store import (
+    DeduplicatedStore,
+    DeltaReport,
+    IngestResult,
+    compare_files,
+)
 
 __all__ = [
     "Chunk",
@@ -36,5 +42,10 @@ __all__ = [
     "ReassemblyError",
     "ChunkNotFoundError",
     "ChunkCorruptedError",
+    "DeltaReport",
+    "compare_files",
+    "IngestResult",
+    "DeduplicatedStore",
 ]
+
 
