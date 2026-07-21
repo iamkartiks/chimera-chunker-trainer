@@ -158,6 +158,54 @@ Universal Scene Description assets can exist as plain text ASCII (`.usda`), bina
 
 ---
 
+## 🧩 Chunk Reintegration & File Building
+
+`dcc-chunker` includes built-in logic for exporting chunk payloads, generating manifests, and reassembling files from ordered chunks with cryptographic integrity verification (BLAKE3).
+
+### Python API
+
+```python
+from pathlib import Path
+from dcc_chunker import (
+    chunk_file,
+    create_manifest,
+    write_chunks,
+    reintegrate_manifest,
+    reintegrate_chunks,
+)
+
+# 1. Chunk a file and extract chunk descriptors
+input_file = Path("scenes/character_rig_v001.ma")
+chunks = chunk_file(input_file)
+
+# 2. Write chunk payloads into a local chunk store (directory or dict)
+store_dir = Path("chunk_store")
+write_chunks(input_file, chunks, store_dir)
+
+# 3. Create and serialize a reassembly manifest
+manifest = create_manifest(input_file, chunks)
+Path("manifest.json").write_text(manifest.to_json())
+
+# 4. Reintegrate chunks to rebuild the complete file
+output_file = Path("cache/character_rig_v001.ma")
+reintegrate_manifest("manifest.json", store_dir, output_file)
+```
+
+### CLI Commands
+
+You can also chunk files and reassemble them from the command line:
+
+```bash
+# Chunk a file, write chunks to store, and save manifest.json
+python -m dcc_chunker chunk scenes/character.ma --out-dir ./chunks --manifest manifest.json --dcc
+
+# Reassemble file from manifest and chunk store
+python -m dcc_chunker build --manifest manifest.json --chunks-dir ./chunks --output rebuilt_character.ma
+```
+
+---
+
+
 ## 🤖 ML Rule Compiler: Training & Iteration
 
 The ML pipeline operates on the "Cold Path". It is run on a build node or local machine equipped with a GPU to analyze version changes, fine-tune the rule extraction model, and output verified regex patterns to improve the production chunker.

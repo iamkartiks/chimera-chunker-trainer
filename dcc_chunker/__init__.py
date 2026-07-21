@@ -1,10 +1,19 @@
-from __future__ import annotations
-
+from dcc_chunker.builder import (
+    ChunkCorruptedError,
+    ChunkManifest,
+    ChunkNotFoundError,
+    ReassemblyError,
+    build_file_from_chunks,
+    create_manifest,
+    reintegrate_chunks,
+    reintegrate_manifest,
+    write_chunks,
+)
 from dcc_chunker.chunking import (
     Chunk,
     ChunkingConfig,
-    chunk_file,
     chunk_dcc_file,
+    chunk_file,
     iter_chunks,
     iter_chunks_in_range,
 )
@@ -18,4 +27,14 @@ __all__ = [
     "iter_chunks",
     "iter_chunks_in_range",
     "canonicalize_file",
+    "ChunkManifest",
+    "create_manifest",
+    "write_chunks",
+    "reintegrate_chunks",
+    "build_file_from_chunks",
+    "reintegrate_manifest",
+    "ReassemblyError",
+    "ChunkNotFoundError",
+    "ChunkCorruptedError",
 ]
+
