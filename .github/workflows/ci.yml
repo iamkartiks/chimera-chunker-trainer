@@ -1,0 +1,4 @@
+# Minimum bar
+- pytest tests/
+- (optional) ruff/black/mypy
+- (optional) pip install -e . && smoke test CLI
