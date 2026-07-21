@@ -267,6 +267,13 @@ def chunk_dcc_file(
                 if any(rx.match(line) for rx in compiled):
                     forced.add(cursor)
                 cursor += len(line.encode("utf-8")) + 1
+    elif p.suffix.lower() == ".blend":
+        from dcc_chunker.blender.canonicalize import extract_semantic_anchors as blend_anchors
+
+        try:
+            forced = set(blend_anchors(canon))
+        except ValueError:
+            forced = set()
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=p.suffix) as tmp:
         tmp.write(canon)
