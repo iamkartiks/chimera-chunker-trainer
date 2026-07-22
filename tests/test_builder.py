@@ -44,23 +44,23 @@ def test_roundtrip_bytes_dict(tmp_path: Path):
 
 def test_manifest_file_directory_store(tmp_path: Path):
     data = b"Hello Chimera Chunker! " * 5000
-    src_file = tmp_path / "model.usd"
+    src_file = tmp_path / "model.bin"
     src_file.write_bytes(data)
 
     cfg = ChunkingConfig(min=1024, avg=4096, max=8192)
     chunks = chunk_file(src_file, cfg=cfg)
 
-    manifest = create_manifest(src_file, chunks, filename="model.usd")
+    manifest = create_manifest(src_file, chunks, filename="model.bin")
 
     json_str = manifest.to_json()
     manifest_reconstructed = ChunkManifest.from_json(json_str)
-    assert manifest_reconstructed.filename == "model.usd"
+    assert manifest_reconstructed.filename == "model.bin"
     assert manifest_reconstructed.total_size == len(data)
 
     chunks_dir = tmp_path / "chunk_store"
     write_chunks(src_file, chunks, chunks_dir)
 
-    out_file = tmp_path / "rebuilt_model.usd"
+    out_file = tmp_path / "rebuilt_model.bin"
     reintegrate_manifest(manifest_reconstructed, chunks_dir, out_file)
 
     assert out_file.read_bytes() == data

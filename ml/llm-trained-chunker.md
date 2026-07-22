@@ -65,7 +65,7 @@ A storage pipeline must process iterative saves at hundreds of megabytes per sec
 graph TD
     subgraph Hot Path [Hot Path: Blazing Fast C++/Rust Engine]
         direction TB
-        A[Incoming .ma / .usd File] --> B[FastCDC + AST Boundary Parser]
+        A[Incoming Maya ASCII File] --> B[FastCDC + Boundary Parser]
         B --> C{Chunk Size Check}
         C -->|< 4MB| D[Deduplicator / CAS Storage]
         C -->|> 10MB Anomaly| F[Anomaly Database Queue]

@@ -30,9 +30,4 @@ def canonicalize_file(path: str | Path, dcc_hint: str | None = None) -> bytes | 
         from dcc_chunker.maya.canonicalize import canonicalize
         return canonicalize(p.read_bytes())
 
-    # ── OpenUSD ───────────────────────────────────────────────────────────────
-    if ext in (".usd", ".usda", ".usdc", ".usdz") or hint == "usd":
-        from dcc_chunker.usd.canonicalize import canonicalize
-        return canonicalize(p.read_bytes())
-
     return None  # Unknown / unsupported — caller uses raw bytes

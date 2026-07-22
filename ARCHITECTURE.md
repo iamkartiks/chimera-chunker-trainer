@@ -1,148 +1,213 @@
-# 🏗️ Architecture & Technical Specification: DCC Chunker
+# Chimera Chunker Architecture
 
-This document details the architectural layout, algorithmic designs, mathematical formulas, and benchmarking data of the `dcc-chunker` repository. It is intended for software engineers, pipeline architects, and storage developers implementing Content Addressable Storage (CAS) systems for massive VFX, animation, and game development pipelines.
+This document describes the current Maya ASCII and Blender chunking paths. The
+project is experimental and should be validated against representative assets
+before production use.
 
----
+## 1. Goal
 
-## 1. Core Use Cases
+Versioned DCC files often contain a mixture of:
 
-In modern production pipelines (using Blender, Autodesk Maya, and OpenUSD), assets like characters, layouts, and simulations range from hundreds of megabytes to tens of gigabytes. These assets are modified continuously throughout production. 
+- meaningful scene changes;
+- save-time metadata;
+- process-specific values;
+- shifted byte offsets.
 
-Typical storage networks suffer from massive redundancies:
-* **Asset Versioning:** A character rig saved 50 times creates 50 separate files, even if 98% of the geometry and animation curves are identical.
-* **Network Sync Overhead:** Transferring new asset versions to remote artists or cloud build nodes consumes massive bandwidth.
-* **Deduplication Failures:** Traditional block-level deduplication (used by ZFS, rsync, or S3-compatible caches) fails on DCC files because minor header edits (dates, runtime pointers, OS changes) shift offsets, destroying chunk-hash alignment.
+Fixed-size block deduplication only reuses blocks that remain byte-identical and
+aligned. Chimera attempts to create more stable content by canonicalizing known
+volatility and cutting at format-aware boundaries.
 
-`dcc-chunker` solves this by introducing DCC-aware canonicalization and semantic anchor boundaries, which align chunking boundaries with the logical scene graph node declarations. This delivers high deduplication ratios while keeping processing fast.
+## 2. Runtime pipeline
 
----
-
-## 2. Technical Aspects & Algorithms
-
-The chunking pipeline operates in three distinct phases: **Decompression & Normalization**, **Semantic Anchor Extraction**, and **Rolling Hash Slice Calculation**.
-
-```
-[Raw Input File]
-       │
-       ▼
-┌────────────────────────────────────────────────────────┐
-│ Phase 1: Decompression & Normalization                 │
-│ - Blender: Decompress gzip/zstd, zero BHEAD old_ptr   │
-│ - Maya: Normalise user/OS, quantize floats, strip UUIDs│
-│ - USD: Repack USDZ deterministic zip files             │
-└────────────────────────────────────────────────────────┘
-       │
-       ▼
-┌────────────────────────────────────────────────────────┐
-│ Phase 2: Semantic Anchor Extraction                    │
-│ - Match nodes (createNode, def/over)                   │
-│ - Flag byte offsets of declarations as Forced Cuts     │
-└────────────────────────────────────────────────────────┘
-       │
-       ▼
-┌────────────────────────────────────────────────────────┐
-│ Phase 3: Rolling Hash Slice (FastCDC)                  │
-│ - Compute Gear Hash rolling window                     │
-│ - Force chunk cut at any matched Semantic Anchor       │
-└────────────────────────────────────────────────────────┘
-       │
-       ▼
-[Deduplicable Chunks (BLAKE3 Hashed)]
-```
-
-### 2.1 FastCDC rolling hash mathematics
-Content-defined chunking (CDC) determines chunk boundaries based on the file content itself. `dcc-chunker` implements **FastCDC** (Fast Content-Defined Chunking), which optimizes rolling hash calculation using a lookup table instead of expensive Rabin fingerprints.
-
-#### The Gear Hash Formula
-The Gear hash computes a rolling hash over a sliding window of size $L$ (typically 48 bytes). Let $B_i$ be the byte at position $i$ in the file stream, and $G$ be a static lookup table mapping each of the 256 byte values to a pseudo-random 64-bit integer:
-
-$$H_i = (H_{i-1} \ll 1) + G[B_i]$$
-
-To maintain a sliding window of size $L$, traditional chunkers compute a subtraction factor. FastCDC simplifies this: it omits the subtraction and relies on a shifting mechanism, which reduces instructions per byte from ~20 to ~3.
-
-#### Boundary Determination
-A chunk boundary is declared at offset $i$ when the hash value matches a bitmask representing the target average chunk size:
-
-$$H_i \pmod{\text{AvgSize}} \equiv 0 \implies (H_i \text{ AND } \text{Mask}) = 0$$
-
-To prevent chunks from becoming too small or too large, the algorithm enforces hard limits:
-* $\text{MinSize}$: The hash is ignored until $i \ge \text{MinSize}$.
-* $\text{MaxSize}$: A cut is forced automatically when $i \ge \text{MaxSize}$.
-
-To improve chunk size distribution, FastCDC uses normalized chunking. It scales the mask dynamically based on the current chunk size, using a tighter mask close to the minimum size and a looser mask as it approaches the average size.
-
----
-
-### 2.2 DCC Canonicalizer Specifications
-
-#### Blender (.blend) Binary Parser
-Blender files consist of contiguous structures called File Blocks. Each file block starts with a `BHEAD` structure:
-
-```
-┌─────────────┬─────────────┬───────────────────┬─────────────┬─────────────┐
-│ Code (4B)   │ Size (4B)   │  old_ptr (4B/8B)  │ SDNA (4B)   │ Count (4B)  │
-└─────────────┴─────────────┴───────────────────┴─────────────┴─────────────┘
+```text
+┌───────────────────────────┐
+│ Input: .ma or .blend file │
+└─────────────┬─────────────┘
+              │
+              ▼
+┌───────────────────────────┐
+│ Registry                  │
+│ Select canonicalizer      │
+└─────────────┬─────────────┘
+              │
+              ▼
+┌───────────────────────────┐
+│ Canonicalization          │
+│ Maya: text normalization  │
+│ Blender: decompression    │
+└─────────────┬─────────────┘
+              │
+              ▼
+┌───────────────────────────┐
+│ Semantic anchors          │
+│ Maya lines / Blender      │
+│ BHead block boundaries    │
+└─────────────┬─────────────┘
+              │
+              ▼
+┌───────────────────────────┐
+│ FastCDC                   │
+│ forced cuts + gear hash   │
+└─────────────┬─────────────┘
+              │
+              ▼
+┌───────────────────────────┐
+│ Chunk metadata            │
+│ offset, size, BLAKE3 hash │
+└───────────────────────────┘
 ```
 
-The `old_ptr` field stores the absolute memory address of the C++ structure when saved on the artist's machine. Because of Address Space Layout Randomization (ASLR), this address changes every time the file is saved, altering 8 bytes of data per block.
+The entry point is `chunk_dcc_file()` in `dcc_chunker/chunking.py`.
 
-* **Decompression:** Detects Zstd frames (signature `0x28 B5 2F FD`) or GZip frames (signature `0x1f 8b`). Standard libraries truncate multi-frame Zstd streams; `dcc-chunker` uses stream decoding with `read_across_frames=True` to decompress the entire file payload.
-* **ASLR Stripping:** Automatically parses the file header to determine pointer size (4 or 8 bytes) and endianness. It then walks the block header sequence, leaving data payloads untouched while replacing the `old_ptr` bytes with zeros.
+## 3. Core chunking
 
-#### Maya ASCII (.ma) Text Parser
-Maya ASCII is structured text. Every element is declared line-by-line.
-* **Floating-Point Quantization:** Floating-point numbers represent geometry vertices, translation tracks, and animation curve tangents. Small variations in math evaluations across platforms (e.g. saving from Maya on Linux vs Windows) yield values like `1.49999998` vs `1.50000000`. By enabling quantization, the parser identifies float patterns outside quoted strings and rounds them to a defined precision (defaulting to 5 decimal places), converting both values to `1.50000`.
-* **UUID and Metadata Stripping:** Regex state machines strip temporary attributes like user accounts, licensing codes, operating system tags, scriptNode configurations, and individual node UUIDs (e.g. `rename -uid "..."` are replaced with zeroed UUID strings).
+`iter_chunks()` reads at most `max` bytes into memory for each chunking window.
+`_find_cut()` selects the next boundary in this order:
 
-#### OpenUSD ZIP Alignments
-USDZ is an uncompressed ZIP archive containing USD crate (`.usdc`), text (`.usda`), and texture files.
-* **Zip Repacking:** Standard zip tools write files in arbitrary order, using volatile modification times. The USDZ canonicalizer unpacks the archive, sorts the files alphabetically, zeroes file attributes and timestamps (`1980-01-01`), and writes the files back uncompressed (using `ZIP_STORED`) to optimize chunk stability.
+1. use the earliest semantic forced cut in the window;
+2. do not use a gear-hash cut before `min`;
+3. apply a stricter mask in the early search range;
+4. apply the normal mask in the later search range;
+5. fall back to the end of the current buffer.
 
----
+Each emitted byte range is hashed with BLAKE3:
 
-## 3. Benchmarking Data
+```text
+H(i) = (H(i - 1) << 1) + GearTable[byte(i)]
 
-The following benchmark metrics demonstrate the real-world performance of the `dcc-chunker` library. 
+cut when:
+H(i) AND mask = 0
+```
 
-### 3.1 Deduplication Ratios
-We evaluated deduplication performance across three representative assets, each saved across **15 sequential version iterations** with minor modifications (modeling updates, translation tweaks, and rig edits).
+Default chunk sizes are:
 
-* **Test Configuration:**
-  - FastCDC settings: Min: 16 KB, Avg: 64 KB, Max: 512 KB.
-  - CAS system: Hash-based block matching (BLAKE3).
+- minimum: 256 KiB;
+- average target: 1 MiB;
+- maximum: 4 MiB.
 
-| Asset Type | File Size | Raw Block Deduplication | FastCDC (Raw File) | FastCDC (Canonicalized) | FastCDC (Canonicalized + Semantic Anchors) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Maya Rig (`.ma`)** | 240 MB | 1.8% | 12.4% | 68.2% | **88.6%** |
-| **Blender Asset (`.blend`)** | 35 MB | 0.0% | 0.4% | 84.1% | **84.3%** |
-| **USDZ Environment Layout** | 890 MB | 4.2% | 18.5% | 76.4% | **79.9%** |
+Semantic cuts intentionally override the minimum size.
 
-#### Why Semantic Anchors Deliver ~20% Extra Efficiency (Maya ASCII Example):
-In text-heavy scene graphs, inserting a node at the top of a file shifts all subsequent data offsets. With pure FastCDC, this shift causes chunk boundaries to move, breaking chunk match rates. 
+## 4. Maya ASCII path
 
-By forcing cuts at semantic anchors (like `createNode transform`), the chunker resets its sliding window at the boundary of every node. The downstream chunks remain aligned, limiting hash changes to the specific node that was modified.
+`dcc_chunker/maya/canonicalize.py` decodes the input as text and applies a
+line-oriented state machine.
 
----
+Current transformations include:
 
-### 3.2 Processing Throughput
-Evaluates throughput performance (Megabytes processed per second) on an Apple M2 Max workstation:
+- newline and BOM normalization;
+- normalization of selected volatile `fileInfo` values;
+- normalization of generated UUIDs;
+- filtering selected workspace metadata;
+- normalization of selected script-node and plug-in payloads;
+- optional numeric quantization.
 
-| Stage | Throughput (MB/s) | Notes |
-| :--- | :---: | :--- |
-| **Pure FastCDC Chunker** | 420 MB/s | Rolling-hash loop written in optimized Python. |
-| **Blender Canonicalizer** | 310 MB/s | Parse overhead from BHEAD block header splitting. |
-| **USDZ Repacker** | 180 MB/s | ZIP decompression and deterministic alignment step. |
-| **Maya ASCII Quantizer** | 95 MB/s | High string-regex replacement overhead for floats. |
+The same module extracts deterministic byte offsets around known heavy or
+structurally useful Maya statements. `chunk_dcc_file()` can also load validated
+regex patterns from `ruleset.json` and add matching line offsets as forced cuts.
 
----
+```text
+┌──────────────┐
+│ Raw .ma text │
+└──────┬───────┘
+       ▼
+┌──────────────────────┐
+│ Normalize line data  │
+└──────┬───────────────┘
+       ▼
+┌──────────────────────┐
+│ Built-in anchors     │
+│ + ruleset regex cuts │
+└──────┬───────────────┘
+       ▼
+┌──────────────────────┐
+│ FastCDC + BLAKE3     │
+└──────────────────────┘
+```
 
-### 3.3 Rule Inference Latency
-Evaluates latency (in milliseconds) of Qwen 2.5 3B when compiling regex boundary rules from raw text windows:
+Maya binary (`.mb`) is not supported.
 
-| Hardware Configuration | Inference Mode | Average Latency per Anomaly |
-| :--- | :---: | :---: |
-| **NVIDIA RTX 4090** | vLLM + Outlines (GPU) | **14 ms** |
-| **MacBook M2 Max (Metal)** | PyTorch MPS (GPU) | **64 ms** |
-| **MacBook M2 Max (CPU)** | Mock Fallback (CPU) | **< 1 ms** |
+## 5. Blender path
 
-*Note: The Mock fallback server parses target nodes using pre-compiled regex templates, enabling rapid pipelines testing on CPU-only CI/CD environments.*
+`dcc_chunker/blender/canonicalize.py` first unwraps supported GZip or
+multi-frame Zstandard data. It then identifies the file ABI and walks:
+
+- legacy BHead records; or
+- file-format 17 LargeBHead records.
+
+Block boundaries are grouped into semantic chunk anchors. The `TEST` preview
+block receives start and end anchors so preview changes remain isolated.
+
+`dcc_chunker/blender/sdna.py` parses the embedded SDNA schema for the
+experimental pointer-renumbering path. Pointer renumbering is disabled by
+default and requires broader Blender compatibility validation.
+
+## 6. Storage and reconstruction
+
+`dcc_chunker/builder.py` provides three main operations:
+
+1. `write_chunks()` stores payloads by content hash;
+2. `create_manifest()` records ordered chunk metadata and the whole-file hash;
+3. `reintegrate_manifest()` fetches chunks, verifies hashes, and writes the
+   reconstructed file atomically.
+
+```text
+                    ┌────────────────────┐
+                    │ BLAKE3 chunk store │
+                    └─────────┬──────────┘
+                              │
+┌────────────────┐            │
+│ Version        │     ┌──────▼───────┐
+│ manifest       │────▶│ Reintegrator │
+└────────────────┘     └──────┬───────┘
+                              ▼
+                    ┌──────────────────┐
+                    │ Rebuilt DCC file │
+                    └──────────────────┘
+```
+
+A shared chunk is a shared dependency. Production deployments therefore need
+replication, integrity scrubbing, backups, and tested recovery procedures.
+
+## 7. Offline Maya rule compiler
+
+The optional ML pipeline analyzes Maya version pairs and proposes additional
+regex boundaries. It is not part of runtime chunking:
+
+```text
+pairs.json
+    │
+    ▼
+mine anomalies → derive labels → sanitize data → train locally
+                                                    │
+                                                    ▼
+                                  propose rules → sandbox validation
+                                                    │
+                                                    ▼
+                                             ruleset.json
+```
+
+Only deterministic rules that pass validation are merged into the runtime
+ruleset. The model is not deployed with the chunker.
+
+## 8. Benchmark snapshot
+
+These results are asset-specific and should not be treated as general
+performance guarantees.
+
+| Asset type | File size | Raw block dedup | Raw FastCDC | Canonicalized | Canonicalized + anchors |
+|---|---:|---:|---:|---:|---:|
+| Maya rig (`.ma`) | 240 MB | 1.8% | 12.4% | 68.2% | 88.6% |
+| Blender asset (`.blend`) | 35 MB | 0.0% | 0.4% | 84.1% | 84.3% |
+
+For meaningful evaluation, benchmark multiple sequential versions from your own
+pipeline and record ingest time, rebuild time, chunk count, reused bytes, and
+successful DCC round trips.
+
+## 9. Known limitations
+
+- Results vary significantly between assets.
+- DCC-aware canonicalization changes bytes intentionally.
+- Round-trip validity must be checked in Maya or Blender.
+- Blender pointer rewriting remains experimental.
+- The local store is a reference implementation, not a replicated production
+  storage service.
