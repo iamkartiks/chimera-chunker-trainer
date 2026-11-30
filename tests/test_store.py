@@ -92,6 +92,30 @@ def test_deduplicated_store_multi_version(tmp_path: Path):
     assert stats["dedup_percentage"] > 25.0
 
 
+def test_dcc_store_rebuilds_original_maya_versions(tmp_path: Path):
+    base = b'//Maya ASCII 2024 scene\nfileInfo "application" "Maya";\ncreateNode animCurveTL -n "curve";\n'
+    newer = base + b'setAttr ".ktv[0]" 1 2;\n'
+    a, b = tmp_path / 'v1.ma', tmp_path / 'v2.ma'
+    a.write_bytes(base)
+    b.write_bytes(newer)
+    store = DeduplicatedStore(tmp_path / 'store')
+    store.ingest_file(a, 'scene', 'v1', dcc_aware=True)
+    store.ingest_file(b, 'scene', 'v2', dcc_aware=True)
+    assert store.rebuild_file('scene', 'v1', tmp_path / 'rebuilt1.ma').read_bytes() == base
+    assert store.rebuild_file('scene', 'v2', tmp_path / 'rebuilt2.ma').read_bytes() == newer
+
+
+def test_global_stats_count_duplicate_chunks_in_separate_entity_directories(tmp_path: Path):
+    source = tmp_path / 'same.bin'
+    source.write_bytes(b'unchanged')
+    store = DeduplicatedStore(tmp_path / 'store')
+    store.ingest_file(source, 'one', 'v1', dcc_aware=False)
+    store.ingest_file(source, 'two', 'v1', dcc_aware=False)
+    stats = store.get_stats()
+    assert stats['physical_unique_bytes'] == 2 * len(b'unchanged')
+    assert stats['space_saved_bytes'] == 0
+
+
 def test_cli_compare_and_store(tmp_path: Path):
     file_a = tmp_path / "cli_v1.bin"
     file_b = tmp_path / "cli_v2.bin"

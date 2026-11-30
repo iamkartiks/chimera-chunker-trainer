@@ -1,0 +1,4 @@
+node_modules
+public/*.mp3
+output/
+.cache/

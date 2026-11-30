@@ -148,29 +148,33 @@ def write_chunks(
     else:
         raise TypeError("store must be a directory path or a dict")
 
+    def store_chunk(c: Chunk, chunk_bytes: bytes) -> None:
+        actual = blake3(chunk_bytes).hexdigest()
+        if len(chunk_bytes) != c.size or actual != c.content_hash:
+            raise ChunkCorruptedError(c.content_hash, c.content_hash, actual)
+        if is_dir:
+            chunk_file_path = out_dir / c.content_hash
+            if chunk_file_path.exists():
+                existing_hash = blake3(chunk_file_path.read_bytes()).hexdigest()
+                if existing_hash != c.content_hash:
+                    raise ChunkCorruptedError(c.content_hash, c.content_hash, existing_hash)
+            else:
+                chunk_file_path.write_bytes(chunk_bytes)
+        else:
+            store[c.content_hash] = chunk_bytes
+        written[c.content_hash] = len(chunk_bytes)
+
     if isinstance(source, bytes):
         for c in chunks:
             chunk_bytes = source[c.offset : c.offset + c.size]
-            if is_dir:
-                chunk_file_path = out_dir / c.content_hash
-                if not chunk_file_path.exists():
-                    chunk_file_path.write_bytes(chunk_bytes)
-            else:
-                store[c.content_hash] = chunk_bytes
-            written[c.content_hash] = len(chunk_bytes)
+            store_chunk(c, chunk_bytes)
     else:
         p = Path(source)
         with p.open("rb") as f:
             for c in chunks:
                 f.seek(c.offset)
                 chunk_bytes = f.read(c.size)
-                if is_dir:
-                    chunk_file_path = out_dir / c.content_hash
-                    if not chunk_file_path.exists():
-                        chunk_file_path.write_bytes(chunk_bytes)
-                else:
-                    store[c.content_hash] = chunk_bytes
-                written[c.content_hash] = len(chunk_bytes)
+                store_chunk(c, chunk_bytes)
 
     return written
 
@@ -275,12 +279,14 @@ def reintegrate_chunks(
     chunks_list: Sequence[Chunk | str | bytes]
     if isinstance(chunks_or_manifest, ChunkManifest):
         chunks_list = chunks_or_manifest.chunks
+        _validate_manifest(chunks_or_manifest)
         if expected_total_size is None:
             expected_total_size = chunks_or_manifest.total_size
         if expected_whole_hash is None:
             expected_whole_hash = chunks_or_manifest.whole_file_hash
     elif isinstance(chunks_or_manifest, dict):
         manifest = ChunkManifest.from_dict(chunks_or_manifest)
+        _validate_manifest(manifest)
         chunks_list = manifest.chunks
         if expected_total_size is None:
             expected_total_size = manifest.total_size
@@ -330,6 +336,21 @@ def reintegrate_chunks(
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _validate_manifest(manifest: ChunkManifest) -> None:
+    """Reject malformed ordering and size metadata before writing output."""
+    offset = 0
+    for chunk in manifest.chunks:
+        if chunk.offset != offset or chunk.size < 0:
+            raise ReassemblyError("Invalid manifest: chunks must be ordered and contiguous")
+        if chunk.size == 0 and (manifest.total_size != 0 or len(manifest.chunks) != 1):
+            raise ReassemblyError("Invalid manifest: unexpected empty chunk")
+        if len(chunk.content_hash) != 64 or any(c not in '0123456789abcdef' for c in chunk.content_hash):
+            raise ReassemblyError("Invalid manifest: malformed BLAKE3 chunk hash")
+        offset += chunk.size
+    if manifest.total_size < 0 or offset != manifest.total_size:
+        raise ReassemblyError("Invalid manifest: chunk sizes do not match total size")
 
 
 def build_file_from_chunks(

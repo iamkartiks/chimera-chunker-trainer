@@ -9,7 +9,7 @@ from dcc_chunker.builder import (
     reintegrate_manifest,
     write_chunks,
 )
-from dcc_chunker.chunking import ChunkingConfig, chunk_dcc_file, chunk_file
+from dcc_chunker.chunking import ChunkingConfig, chunk_dcc_original_file, chunk_file
 from dcc_chunker.store import DeduplicatedStore, compare_files
 
 
@@ -25,7 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     chunk_parser.add_argument("input_path", type=str, help="Path to the file to chunk")
     chunk_parser.add_argument("--out-dir", type=str, default=None, help="Directory to save extracted chunk files")
     chunk_parser.add_argument("--manifest", type=str, default=None, help="Path to save the generated manifest JSON")
-    chunk_parser.add_argument("--dcc", action="store_true", help="Enable DCC-aware canonicalization before chunking")
+    chunk_parser.add_argument("--dcc", action="store_true", help="Use format-aware boundaries on original bytes when supported")
     chunk_parser.add_argument("--avg", type=int, default=1024 * 1024, help="Average chunk size in bytes")
     chunk_parser.add_argument("--min", type=int, default=256 * 1024, help="Minimum chunk size in bytes")
     chunk_parser.add_argument("--max", type=int, default=4 * 1024 * 1024, help="Maximum chunk size in bytes")
@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     comp_parser = subparsers.add_parser("compare", help="Compare two files and print chunk deduplication delta report")
     comp_parser.add_argument("file_a", type=str, help="Path to baseline file A")
     comp_parser.add_argument("file_b", type=str, help="Path to target file B")
-    comp_parser.add_argument("--dcc", action="store_true", help="Enable DCC-aware canonicalization before chunking")
+    comp_parser.add_argument("--dcc", action="store_true", help="Use format-aware boundaries on original bytes when supported")
     comp_parser.add_argument("--avg", type=int, default=1024 * 1024, help="Average chunk size in bytes")
     comp_parser.add_argument("--min", type=int, default=256 * 1024, help="Minimum chunk size in bytes")
     comp_parser.add_argument("--max", type=int, default=4 * 1024 * 1024, help="Maximum chunk size in bytes")
@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser.add_argument("--store-dir", type=str, required=True, help="Root directory of the deduplicated store")
     ingest_parser.add_argument("--entity", type=str, required=True, help="Entity name (e.g. character_hero)")
     ingest_parser.add_argument("--version", type=str, default=None, help="Version label (default: filename stem)")
-    ingest_parser.add_argument("--dcc", action="store_true", help="Enable DCC-aware canonicalization before chunking")
+    ingest_parser.add_argument("--dcc", action="store_true", help="Use format-aware boundaries on original bytes when supported")
     ingest_parser.add_argument("--avg", type=int, default=1024 * 1024, help="Average chunk size in bytes")
     ingest_parser.add_argument("--min", type=int, default=256 * 1024, help="Minimum chunk size in bytes")
     ingest_parser.add_argument("--max", type=int, default=4 * 1024 * 1024, help="Maximum chunk size in bytes")
@@ -87,7 +87,7 @@ def main(args: list[str] | None = None) -> int:
             return 1
 
         cfg = ChunkingConfig(min=parsed.min, avg=parsed.avg, max=parsed.max)
-        chunks = chunk_dcc_file(inp, cfg=cfg) if parsed.dcc else chunk_file(inp, cfg=cfg)
+        chunks = chunk_dcc_original_file(inp, cfg=cfg) if parsed.dcc else chunk_file(inp, cfg=cfg)
         manifest = create_manifest(inp, chunks)
 
         print(f"File: {inp.name} ({manifest.total_size} bytes)")

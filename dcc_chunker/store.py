@@ -11,7 +11,7 @@ from dcc_chunker.builder import (
     reintegrate_manifest,
     write_chunks,
 )
-from dcc_chunker.chunking import Chunk, ChunkingConfig, chunk_dcc_file, chunk_file
+from dcc_chunker.chunking import Chunk, ChunkingConfig, chunk_dcc_original_file, chunk_file
 
 
 @dataclass(frozen=True)
@@ -66,13 +66,13 @@ def compare_files(
         file_a: Baseline file path.
         file_b: Target file path (e.g. newer version).
         cfg: Optional chunking configuration.
-        dcc_aware: If True, uses DCC canonicalization when applicable.
+        dcc_aware: If True, uses DCC-aware boundaries on original bytes when available.
 
     Returns:
         DeltaReport detailing shared chunks and byte deduplication ratio.
     """
     pa, pb = Path(file_a), Path(file_b)
-    chunker = chunk_dcc_file if dcc_aware else chunk_file
+    chunker = chunk_dcc_original_file if dcc_aware else chunk_file
 
     ca = chunker(pa, cfg=cfg)
     cb = chunker(pb, cfg=cfg)
@@ -203,7 +203,7 @@ class DeduplicatedStore:
         entity_manifest_dir.mkdir(parents=True, exist_ok=True)
         entity_integrated_dir.mkdir(parents=True, exist_ok=True)
 
-        chunker = chunk_dcc_file if dcc_aware else chunk_file
+        chunker = chunk_dcc_original_file if dcc_aware else chunk_file
         chunks = chunker(inp, cfg=cfg)
 
         total_bytes = inp.stat().st_size
@@ -293,7 +293,7 @@ class DeduplicatedStore:
 
         total_versions = 0
         logical_total_bytes = 0
-        unique_chunk_hashes: set[str] = set()
+        unique_chunk_hashes: set[tuple[str, str]] = set()
         physical_unique_bytes = 0
 
         for ent in entities:
@@ -311,9 +311,9 @@ class DeduplicatedStore:
             if ent_chunk_dir.exists():
                 for cfile in ent_chunk_dir.iterdir():
                     if cfile.is_file():
-                        h = cfile.name
-                        if h not in unique_chunk_hashes:
-                            unique_chunk_hashes.add(h)
+                        key = (ent, cfile.name)
+                        if key not in unique_chunk_hashes:
+                            unique_chunk_hashes.add(key)
                             physical_unique_bytes += cfile.stat().st_size
 
         saved_bytes = max(0, logical_total_bytes - physical_unique_bytes)

@@ -6,12 +6,17 @@ VFX assets. It currently focuses on:
 - Maya ASCII (`.ma`)
 - Blender (`.blend`)
 
-It attempts to increase chunk reuse between file versions by removing known
-save-time noise, adding boundaries at meaningful file structures, and hashing
-the resulting chunks with BLAKE3.
+It experiments with format-aware boundaries and content-defined chunking while
+storing original bytes as BLAKE3-addressed chunks. Canonicalization remains a
+separate, potentially lossy analysis path.
 
 The project is early-stage. Test reconstructed files in the target DCC before
 using it with production assets.
+
+**Storage contract:** CLI and store DCC-aware paths use boundaries on original
+bytes, falling back to raw CDC for unsupported layouts. The legacy Python API
+`chunk_dcc_file()` canonicalizes and returns metadata for transformed bytes;
+it must not be used to slice original files. See the [research findings](research/README.md).
 
 ## Why it exists
 
@@ -29,14 +34,14 @@ Chimera processes a file before chunking:
            │
            ▼
 ┌──────────────────────────────┐
-│ DCC-specific canonicalizer   │
-│ Remove known save-time noise │
+│ Original bytes               │
+│ No content transformation    │
 └──────────┬───────────────────┘
            │
            ▼
 ┌──────────────────────────────┐
 │ Semantic boundary extraction │
-│ Maya lines / Blender blocks  │
+│ Maya lines / Blender frames  │
 └──────────┬───────────────────┘
            │
            ▼
@@ -55,17 +60,17 @@ Chimera processes a file before chunking:
 
 ### Maya ASCII
 
-The Maya canonicalizer normalizes selected volatile metadata and extracts
-boundaries around known scene structures. Optional regex rules can add more
-boundaries for studio-specific nodes or plug-ins.
+For UTF-8 Maya ASCII, the storage path finds boundaries in the original bytes
+around selected scene structures. Unsupported encodings fall back to raw CDC.
+The separate legacy analysis canonicalizer changes or discards data.
 
 Maya binary (`.mb`) is not supported.
 
 ### Blender
 
-The Blender canonicalizer decompresses supported GZip/Zstandard containers and
-parses legacy BHead and newer LargeBHead records. It can align chunks to Blender
-block boundaries and isolate volatile preview data.
+The storage path recognizes seekable Zstandard frame boundaries and some raw
+Blender block boundaries without altering the original bytes. Other layouts
+fall back to raw CDC. The separate analysis canonicalizer is experimental.
 
 Pointer rewriting is experimental and disabled by default.
 
@@ -106,7 +111,7 @@ python -m dcc_chunker chunk /path/to/asset_v002.ma --dcc
 Use the Python API:
 
 ```python
-from dcc_chunker import ChunkingConfig, chunk_dcc_file
+from dcc_chunker import ChunkingConfig, chunk_dcc_original_file
 
 config = ChunkingConfig(
     min=256 * 1024,
@@ -114,7 +119,7 @@ config = ChunkingConfig(
     max=4 * 1024 * 1024,
 )
 
-chunks = chunk_dcc_file("/path/to/asset_v002.ma", cfg=config)
+chunks = chunk_dcc_original_file("/path/to/asset_v002.ma", cfg=config)
 
 for chunk in chunks:
     print(chunk.offset, chunk.size, chunk.content_hash)
@@ -194,14 +199,17 @@ deterministic regex rules are loaded at runtime.
 
 See [`ml/README.md`](ml/README.md) for setup and usage.
 
-## Configuration
+## Canonicalization research configuration
+
+These options affect the legacy canonicalization analysis path; they do not
+alter bytes in `chunk_dcc_original_file()` or CLI/store DCC-aware ingestion.
 
 Maya options:
 
 - `CHIMERA_MA_FLOAT_QUANTIZE=1`: enable float quantization.
 - `CHIMERA_MA_FLOAT_DECIMALS=5`: configure quantization precision.
-- `CHIMERA_MA_PLUGIN_PAYLOAD_NORMALIZE=1`: normalize selected volatile plug-in
-  payloads.
+- `CHIMERA_MA_PLUGIN_PAYLOAD_NORMALIZE=1`: normalize selected plug-in payloads;
+  currently enabled by default. Set to `0` to disable it.
 
 Blender options:
 
@@ -221,14 +229,19 @@ Blender options:
 - A missing or corrupted shared chunk can prevent reconstruction of every
   manifest that references it. Production use requires replication, scrubbing,
   backups, and recovery procedures.
-- DCC-aware rebuilt files may differ byte-for-byte from the artist's original
-  because canonicalization intentionally changes volatile content.
+- DCC-aware storage uses original bytes; canonicalization analysis is separate
+  and can lose or change scene data.
+- The local store is experimental: ingest is not a crash-safe transaction and
+  stats exclude manifests, filesystem allocation and reconstructed copies.
 
 ## Project layout
 
 ```text
 dcc_chunker/
-  chunking.py              FastCDC and DCC-aware orchestration
+  chunking.py              Compatibility exports
+  chunk_core.py            Raw FastCDC-like chunking and hashing
+  dcc_boundaries.py        Original-byte DCC boundary detection
+  dcc_analysis.py          Legacy canonicalized analysis
   registry.py              File-type routing
   builder.py               Manifests, chunk storage, reconstruction
   store.py                 Multi-version deduplicated store

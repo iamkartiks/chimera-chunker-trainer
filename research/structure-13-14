@@ -1,0 +1,178 @@
+{
+  "base": {
+    "by_category": {
+      "addAttr": {
+        "bytes": 48372,
+        "records": 730
+      },
+      "connectAttr": {
+        "bytes": 5464289,
+        "records": 45030
+      },
+      "createNode": {
+        "bytes": 71326,
+        "records": 794
+      },
+      "createNode_animation_curve": {
+        "bytes": 826530,
+        "records": 12231
+      },
+      "currentUnit": {
+        "bytes": 44,
+        "records": 1
+      },
+      "file": {
+        "bytes": 19189,
+        "records": 48
+      },
+      "fileInfo": {
+        "bytes": 430,
+        "records": 7
+      },
+      "layout": {
+        "bytes": 301425,
+        "records": 180185
+      },
+      "other_command": {
+        "bytes": 40930,
+        "records": 458
+      },
+      "rename": {
+        "bytes": 664275,
+        "records": 13025
+      },
+      "requires": {
+        "bytes": 18055,
+        "records": 513
+      },
+      "select": {
+        "bytes": 573,
+        "records": 19
+      },
+      "setAttr": {
+        "bytes": 22410985,
+        "records": 95097
+      },
+      "setAttr_key_values": {
+        "bytes": 1561874,
+        "records": 12231
+      }
+    },
+    "file_bytes": 31428297
+  },
+  "schema": "maya-structure-pair-v1",
+  "target": {
+    "by_category": {
+      "addAttr": {
+        "bytes": 48372,
+        "other_offset_bytes": 48372,
+        "records": 730
+      },
+      "connectAttr": {
+        "bytes": 5464289,
+        "other_offset_bytes": 5464289,
+        "records": 45030
+      },
+      "createNode": {
+        "bytes": 71326,
+        "no_exact_base_record_bytes": 114,
+        "other_offset_bytes": 71177,
+        "records": 794,
+        "same_offset_bytes": 35
+      },
+      "createNode_animation_curve": {
+        "bytes": 826530,
+        "other_offset_bytes": 826530,
+        "records": 12231
+      },
+      "currentUnit": {
+        "bytes": 44,
+        "records": 1,
+        "same_offset_bytes": 44
+      },
+      "file": {
+        "bytes": 19189,
+        "records": 48,
+        "same_offset_bytes": 19189
+      },
+      "fileInfo": {
+        "bytes": 430,
+        "no_exact_base_record_bytes": 55,
+        "records": 7,
+        "same_offset_bytes": 375
+      },
+      "layout": {
+        "bytes": 301387,
+        "no_exact_base_record_bytes": 159,
+        "other_offset_bytes": 279916,
+        "records": 180166,
+        "same_offset_bytes": 21312
+      },
+      "other_command": {
+        "bytes": 40930,
+        "other_offset_bytes": 40930,
+        "records": 458
+      },
+      "rename": {
+        "bytes": 664275,
+        "no_exact_base_record_bytes": 459,
+        "other_offset_bytes": 663765,
+        "records": 13025,
+        "same_offset_bytes": 51
+      },
+      "requires": {
+        "bytes": 18055,
+        "other_offset_bytes": 17898,
+        "records": 513,
+        "same_offset_bytes": 157
+      },
+      "select": {
+        "bytes": 573,
+        "other_offset_bytes": 573,
+        "records": 19
+      },
+      "setAttr": {
+        "bytes": 22410646,
+        "no_exact_base_record_bytes": 1353410,
+        "other_offset_bytes": 21052433,
+        "records": 95078,
+        "same_offset_bytes": 4803
+      },
+      "setAttr_key_values": {
+        "bytes": 1561875,
+        "no_exact_base_record_bytes": 29,
+        "other_offset_bytes": 1558980,
+        "records": 12231,
+        "same_offset_bytes": 2866
+      }
+    },
+    "file_bytes": 31427921
+  },
+  "target_overlap": {
+    "no_exact_base_record_bytes": 1354226,
+    "other_offset_bytes": 30024863,
+    "same_offset_bytes": 48832
+  },
+  "top_shifted_command_offsets": [
+    {
+      "target_bytes": 9375922,
+      "target_minus_base_bytes": 5
+    },
+    {
+      "target_bytes": 5898747,
+      "target_minus_base_bytes": -376
+    },
+    {
+      "target_bytes": 5796082,
+      "target_minus_base_bytes": 575
+    },
+    {
+      "target_bytes": 4390109,
+      "target_minus_base_bytes": 574
+    },
+    {
+      "target_bytes": 9620,
+      "target_minus_base_bytes": 2
+    }
+  ]
+}

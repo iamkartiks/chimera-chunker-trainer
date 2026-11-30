@@ -4,6 +4,13 @@ This document describes the current Maya ASCII and Blender chunking paths. The
 project is experimental and should be validated against representative assets
 before production use.
 
+**Current storage update:** CLI/store DCC-aware chunking now uses original-byte
+boundaries from `dcc_boundaries.py` (Maya lines, seekable Blender frames or raw
+Blender blocks), falling back to raw CDC. `chunk_dcc_file()` and the
+canonicalization diagrams below describe the separate legacy analysis path;
+they must not be used as a recipe for exact-original storage. See
+[storage contract](research/restoration-and-refactor-plan.md) for remaining work.
+
 ## 1. Goal
 
 Versioned DCC files often contain a mixture of:
@@ -192,7 +199,10 @@ ruleset. The model is not deployed with the chunker.
 ## 8. Benchmark snapshot
 
 These results are asset-specific and should not be treated as general
-performance guarantees.
+performance guarantees. The input assets, scripts and raw measurements are
+not present in this checkout, so the figures are historical and unverified.
+They do not establish byte-identical restoration or physical storage savings;
+see [the research baseline](research/experiments.md).
 
 | Asset type | File size | Raw block dedup | Raw FastCDC | Canonicalized | Canonicalized + anchors |
 |---|---:|---:|---:|---:|---:|

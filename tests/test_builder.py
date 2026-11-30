@@ -183,3 +183,42 @@ def test_cli_chunk_and_build(tmp_path: Path):
     assert res_code_build == 0
     assert rebuilt_file.exists()
     assert rebuilt_file.read_bytes() == input_data
+
+
+def test_dcc_cas_stores_and_restores_original_maya_bytes(tmp_path: Path):
+    data = (b'//Maya ASCII 2024 scene\r\n'
+            b'fileInfo "application" "Maya";\r\n'
+            b'rename -uid "original-uuid";\r\n'
+            b'createNode animCurveTL -n "curve";\r\n'
+            b'  setAttr ".ktv[0:1]" 1 1.0 2 2.0;\r\n')
+    source = tmp_path / 'source.ma'
+    source.write_bytes(data)
+    chunks_dir, manifest, rebuilt = tmp_path / 'chunks', tmp_path / 'manifest.json', tmp_path / 'out.ma'
+    assert cli_main(['chunk', str(source), '--dcc', '--out-dir', str(chunks_dir), '--manifest', str(manifest)]) == 0
+    assert cli_main(['build', '--manifest', str(manifest), '--chunks-dir', str(chunks_dir), '--output', str(rebuilt)]) == 0
+    assert rebuilt.read_bytes() == data
+
+
+def test_bad_manifest_preserves_existing_output(tmp_path: Path):
+    data = b'content'
+    path = tmp_path / 'source'
+    path.write_bytes(data)
+    chunks = chunk_file(path)
+    manifest = create_manifest(path, chunks).to_dict()
+    manifest['chunks'][0]['offset'] = 1
+    output = tmp_path / 'output'
+    output.write_bytes(b'existing')
+    with pytest.raises(ReassemblyError, match='contiguous'):
+        reintegrate_manifest(manifest, {chunks[0].content_hash: data}, output)
+    assert output.read_bytes() == b'existing'
+
+
+def test_existing_corrupt_chunk_is_not_silently_reused(tmp_path: Path):
+    source = tmp_path / 'input'
+    source.write_bytes(b'original')
+    chunks = chunk_file(source)
+    store = tmp_path / 'chunks'
+    store.mkdir()
+    (store / chunks[0].content_hash).write_bytes(b'corrupt')
+    with pytest.raises(ChunkCorruptedError):
+        write_chunks(source, chunks, store)
