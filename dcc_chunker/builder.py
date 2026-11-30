@@ -5,7 +5,7 @@ import os
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterable, Sequence
+from typing import BinaryIO, Callable, Iterable, Sequence, Union
 
 from blake3 import blake3
 
@@ -179,13 +179,10 @@ def write_chunks(
     return written
 
 
-ChunkProvider = (
-    str
-    | Path
-    | dict[str, bytes | Path]
-    | Callable[[str], bytes | Path | BinaryIO]
-    | Sequence[bytes]
-)
+ChunkProvider = Union[
+    str, Path, dict[str, Union[bytes, Path]],
+    Callable[[str], Union[bytes, Path, BinaryIO]], Sequence[bytes],
+]
 
 
 def _get_chunk_bytes(
