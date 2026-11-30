@@ -131,3 +131,111 @@ payloads dominate residual cost, test CDC within those payloads. If adjoining
 unchanged commands retain their order, test grouping them to reduce the
 number of manifest entries. These profiles measure byte identity of complete
 records (including layout); they do not measure a particular storage recipe.
+
+## Verified CAS results on the Linux workstation
+
+The earlier pairwise CAS report used Python 3.9.21 and 4/16/64 KiB
+minimum/nominal/maximum chunk sizes for both methods. The input sizes and
+SHA-256 fingerprints for all four scenes match the earlier 19-version report.
+Each pair and method used a fresh store. All eight reported restores matched
+the corresponding original converted ASCII file by length and SHA-256.
+
+| Pair | Chunker | New chunk bytes | New manifest bytes | Added archive bytes | Incremental saving | Two-version archive saving |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| v013→v014 | Raw CDC | 2,108,434 | 77,655 | 2,186,089 | 93.04% | 46.84% |
+| v013→v014 | Maya-aware | 1,777,328 | 3,656,893 | 5,434,221 | 82.71% | 40.17% |
+| v008→v009 | Raw CDC | 1,470,285 | 77,210 | 1,547,495 | 95.06% | 47.85% |
+| v008→v009 | Maya-aware | 1,444,261 | 3,640,999 | 5,085,260 | 83.78% | 40.73% |
+
+Both savings columns count chunk and manifest file lengths. Incremental saving
+assumes the base is already archived. Two-version saving includes both versions'
+archive costs divided against the combined source lengths. The store also kept
+full working copies totalling 62,856,218 bytes and 62,692,384 bytes for the
+respective pairs. Include those for an installation retaining both checkouts;
+filesystem allocation and a comparison to independently compressed files remain
+unmeasured here.
+
+The Maya-aware cuts saved an additional 331,106 and 26,024 bytes of new chunk
+payload, respectively. Their target manifests consumed 67.3% and 71.6% of
+archive growth. At unchanged payload, those manifests would need to fit within
+408,761 and 103,234 bytes respectively to tie the measured raw CDC totals.
+Target ingest including checkout took 5.97–7.22 s for raw CDC and 66.18–66.42 s
+for Maya-aware CDC. Target rebuild took 0.11–0.12 s and 2.09–2.15 s respectively
+in these single runs.
+
+Use raw CDC as the reference for the full 19-version history. Compare grouping
+small Maya records and a compact manifest independently, charging all metadata
+and checking exact restore. The two pairs come from one converted shot. Native
+Maya editability of these CAS rebuilds and performance across other projects
+require separate checks.
+
+## Run all 19 versions in one raw CDC store
+
+Paste this into Bash on the Linux workstation using the existing benchmark
+checkout. The version folders previously contained one finished scene each.
+
+```bash
+(
+  set -e
+  cd /home/kartikey.sinha/Desktop/local-git-repos/chimera-maya-bench
+  shopt -s nullglob nocaseglob
+  files=()
+  for ((n=1; n<=19; n++)); do
+    printf -v version 'v%03d' "$n"
+    scenes=(../ma-versions/"$version"/*.ma)
+    if [[ ${#scenes[@]} -ne 1 || ! -f "${scenes[0]}" || ! -r "${scenes[0]}" ]]; then
+      echo "Expected one readable .ma in $version; found ${#scenes[@]} matches." >&2
+      exit 1
+    fi
+    files+=("${scenes[0]}")
+  done
+  .venv/bin/python research/benchmark_version_store.py --mode raw \
+    --sizes 4096 16384 65536 "${files[@]}" > "$HOME/chimera-maya-raw-19.json"
+  echo "Verified all 19 restores. Report: $HOME/chimera-maya-raw-19.json"
+)
+```
+
+The run writes JSON after all restores finish. v001 establishes the base; each
+later version can reuse chunks from any preceding version. Compute total
+history saving as one minus the sum of archive growth divided by the sum of
+original sizes. The temporary store also materializes full working copies;
+these appear separately in the report.
+
+## Full shot history and the next tuning trial
+
+The [19-version raw CDC report](chimera-maya-result) now occupies the path
+previously used for the two-pair report. All 19 input hashes and sizes match the
+original Linux inventory; every version passed independent SHA-256 restoration.
+The source files totalled 586,696,185 bytes. The final archive used 92,066,160
+bytes of chunks and 1,447,593 bytes of manifests, giving 84.06% total archive
+saving. Across v002–v019 the byte-weighted incremental saving was 87.92%;
+14 of those 18 revisions saved at least 80%. Under the benchmark's checkout
+policy the store also held 586,696,185 bytes of full files. The archive saving
+applies to chunks and manifests only. v004 incurred the largest growth
+(13,068,831 bytes, 58.27% saved). Other below-80% versions were v002, v010 and
+v011. Compare methods using identical available history: v014 gained additional
+reuse when earlier versions besides v013 were also present.
+
+The [spaced-anchor trial](maya_grouped_anchor_trial.py) evaluates a deterministic
+alternative to training. From the original Maya anchors, keep the next only
+after 8 KiB from the previous retained anchor (starting at offset zero), then
+run the existing 4/16/64 KiB CDC with those forced boundaries. The spacing
+applies between retained semantic anchors; the CDC can introduce other cuts.
+Each method writes original chunks and JSON manifests in its own temporary
+directory and restores each input. This experiment bypasses integrated checkout
+creation; its archive byte counts are comparable to the raw benchmark's chunk
+and manifest lengths, while timing covers different work.
+
+On the public camera one-digit edit, raw and grouped each added 47,808 bytes,
+versus 1,704 for all anchors. The camera retained zero anchors under the spacing
+rule. On the public skeleton one-digit edit, raw added 56,179 bytes, grouped
+added 9,869 bytes, and all anchors added 64,493 bytes. These two favorable
+controlled edits motivate a trial; they cannot establish production performance.
+
+For an initial paired test, copy the trial script beside benchmark_version_store.py
+in the Linux checkout and run it on v003 and v004 with the checkout Python. Pair
+results use a fresh base, unlike the published 19-version history. The trial JSON
+includes per-version chunk count, new payload, manifest bytes, elapsed time and
+restore checks. Share the JSON for rule evaluation; share a byte-preserved pair
+when direct experiments on new boundary or manifest designs are needed. Reserve
+a separate shot, ideally from another project, before selecting a default.
